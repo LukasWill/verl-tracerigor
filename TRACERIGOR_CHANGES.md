@@ -14,6 +14,18 @@ with [TraceRigor](https://github.com/LukasWill/tracerigor), based on
 | `verl/models/transformers/modeling_qwen_2_5_vl_patch.py` | Zero-weighted dummy vision pass on text-only batches, keeping vision-tower gradients in sync under FSDP. |
 | `verl/models/transformers/monkey_patch.py` | Ulysses flash-attention patch for Qwen2-VL / Qwen2.5-VL (multimodal RoPE). |
 
+## Fixes in `tracerigor-neurips2026.1`
+
+The paper tag fails on the first critic update. This revision changes only what
+is needed to run it; the policy loss and every other training setting are unchanged.
+
+| File | Change |
+| --- | --- |
+| `verl/protocol.py` | Adds `DataProto.split(size)`, which the critic calls to form mini- and micro-batches. |
+| `verl/workers/critic/dp_critic.py` | Passes `eos_mask` to `compute_value_loss` (it was called with `response_mask`); restores episode order after dynamic batching with `restore_dynamic_batch` before masking values; imports `flash_attn` only when padding removal is enabled. |
+| `verl/utils/debug/__init__.py` | Imports `log_gpu_memory_usage` directly instead of re-exporting the profiler package. |
+| `verl/version/version` | `0.2.0.dev0+tracerigor.1`. |
+
 ## Analysis and evaluation additions
 
 | File | Change |
@@ -51,4 +63,5 @@ cd verl-tracerigor
 pip install --no-deps -e .
 ```
 
-The tag `tracerigor-neurips2026` marks the revision used for the paper.
+The tag `tracerigor-neurips2026` marks the revision used for the paper, and
+`tracerigor-neurips2026.1` adds the fixes above. TraceRigor installs the latter.

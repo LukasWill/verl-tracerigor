@@ -1,4 +1,5 @@
 # Copyright 2024 Bytedance Ltd. and/or its affiliates
+# Modified by the TraceRigor contributors, 2026.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -21,8 +22,6 @@ Implement a multiprocess PPOCritic
 # - [x] removed: if has_multi_modal_inputs:
 # - [x] response_mask = attention_mask[:, -response_length:] or attention_mask[:, -response_length - 1:-1]
 # done - first check on 10.08
-import itertools
-
 import torch
 import torch.distributed
 from torch import nn, optim
@@ -33,14 +32,10 @@ from verl import DataProto
 from verl.trainer.ppo import core_algos
 from verl.workers.critic import BasePPOCritic
 from verl.utils.fsdp_utils import FSDPModule, fsdp2_clip_grad_norm_
-from verl.utils.profiler import GPUMemoryLogger
 from verl.utils.py_functional import append_to_dict
 from verl.utils.seqlen_balancing import prepare_dynamic_batch, restore_dynamic_batch
 from verl.utils.torch_functional import masked_mean
 from verl.utils.ulysses import ulysses_pad_and_slice_inputs, gather_outputs_and_unpad
-from verl.utils.seqlen_balancing import rearrange_micro_batches, get_reverse_idx
-
-from flash_attn.bert_padding import pad_input, unpad_input, rearrange, index_first_axis
 
 __all__ = ['DataParallelPPOCritic']
 
@@ -73,6 +68,7 @@ class DataParallelPPOCritic(BasePPOCritic):
                 position_ids = position_ids.transpose(0, 1)
 
             if self.use_remove_padding:
+                from flash_attn.bert_padding import pad_input, unpad_input, rearrange, index_first_axis
                 input_ids_rmpad, indices, *_ = unpad_input(input_ids.unsqueeze(-1),
                                                            attention_mask)  # input_ids_rmpad (total_nnz, ...)
                 input_ids_rmpad = input_ids_rmpad.transpose(0, 1)  # (1, total_nnz)
@@ -183,17 +179,13 @@ class DataParallelPPOCritic(BasePPOCritic):
                 values = self._forward_micro_batch(micro_batch)
             values_lst.append(values)
         values = torch.concat(values_lst, dim=0)
+        if use_dynamic_bsz:
+            values = restore_dynamic_batch(values, batch_idx_list)
         responses = data.batch['responses']
         attention_mask = data.batch['attention_mask']
         response_length = responses.size(1)
         # values = values * attention_mask[:, -response_length - 1:-1] # wrong slicing?
         values = values * attention_mask[:, -response_length:] # correct slicing?
-
-        if use_dynamic_bsz:
-            indices = list(itertools.chain.from_iterable(indices))
-            assert len(indices) == values.size(0), f"{len(indices)} vs. {values.size()}"
-            revert_indices = torch.tensor(get_reverse_idx(indices), dtype=torch.long)
-            values = values[revert_indices]
 
         return values
 
@@ -282,7 +274,7 @@ class DataParallelPPOCritic(BasePPOCritic):
                     vf_loss, vf_clipfrac = core_algos.compute_value_loss(vpreds=vpreds,
                                                                          values=values,
                                                                          returns=returns,
-                                                                         response_mask=response_mask,
+                                                                         eos_mask=response_mask,
                                                                          cliprange_value=self.config.cliprange_value)
                     if self.config.use_dynamic_bsz:
                         # relative to the dynamic bsz

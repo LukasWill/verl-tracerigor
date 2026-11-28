@@ -1,4 +1,5 @@
 # Copyright 2024 Bytedance Ltd. and/or its affiliates
+# Modified by the TraceRigor contributors, 2026.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -485,6 +486,18 @@ class DataProto:
                     yield d
 
         return iter(get_data())
+
+    def split(self, split_size: int) -> List['DataProto']:
+        """Split into batches of at most split_size rows in their original order."""
+        if split_size <= 0:
+            raise ValueError("split_size must be positive")
+        batches = []
+        for start in range(0, len(self), split_size):
+            rows = slice(start, start + split_size)
+            batch = self.batch[rows] if self.batch is not None else None
+            non_tensors = {key: value[rows] for key, value in self.non_tensor_batch.items()}
+            batches.append(DataProto(batch=batch, non_tensor_batch=non_tensors, meta_info=self.meta_info))
+        return batches
 
     def chunk(self, chunks: int) -> List['DataProto']:
         """Split the batch among dim=0 into chunks. The meta_info is passed to each DataProto after split.
